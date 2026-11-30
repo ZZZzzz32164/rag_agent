@@ -18,7 +18,7 @@
         └───────────────────────────────────┘
   服务层 FastAPI：/ask · /ask/stream(SSE) · /retrieve · /health · /metrics · /logs
   稳定性：令牌桶限流(429) · 超时与重试 · 统一错误码(422/429/503) · X-Request-ID
-  数据层：SQLite qa_log（每问一行）+ 进程内 LRU 缓存（key=问题+top_k+mode）
+  数据层：SQLAlchemy ORM（documents / chunks / qa_log / feedback，默认 SQLite，DSN 可切 PostgreSQL）+ 可插拔缓存（内存 LRU/TTL，可选 Redis，连不上自动降级内存）
   交付：非 root 镜像 + 构建期建索引 + 启动断言 + HEALTHCHECK + GitHub Actions
 ```
 
@@ -59,6 +59,9 @@ rag_agent/
 │  ├─ chunking.py    按 Markdown 标题切块，过长再按句子切，块间重叠
 │  ├─ embedder.py    可插拔向量后端：bge（语义）/ lsa（TF-IDF+SVD）/ hash（零依赖）
 │  ├─ index.py       建索引、落盘、余弦检索、拼带编号上下文
+│  ├─ vectorstore.py 向量存储适配器：numpy 自建索引 / FAISS IndexFlatIP 可互换
+│  ├─ db.py          SQLAlchemy 引擎、会话、ORM 模型（documents/chunks/qa_log/feedback）
+│  ├─ cache.py       缓存抽象：内存 LRU/TTL + Redis 实现，Redis 不可用自动降级
 │  ├─ memory.py      tiktoken 计数、按预算裁剪、摘要压缩、长期记忆
 │  ├─ llm.py         DeepSeek 调用（超时、429/5xx 重试、流式）
 │  └─ agent.py       检索 + 生成 + 引用校验 + 低分拒答
@@ -66,7 +69,9 @@ rag_agent/
 │  ├─ qa_set.jsonl   10 条问题与期望命中的关键词
 │  ├─ qa_out_of_scope.jsonl  6 条库外问题（测拒答）
 │  ├─ run_eval.py    算 Hit@K 和 MRR
-│  └─ run_agent_eval.py  端到端：引用合法率 / 拒答率 / 耗时
+│  ├─ run_agent_eval.py  端到端：引用合法率 / 拒答率 / 耗时
+│  └─ vector_store_compare.py  numpy vs FAISS：Hit@K / MRR / 平均延迟对比
+├─ tests/            pytest + TestClient：ORM、缓存、入参校验、拒答、指标/日志接口
 └─ data/knowledge/   3 篇笔记（Agent 基础 / MCP 与工具 / 工程化）
 ```
 
@@ -87,6 +92,10 @@ python -m src.agent "RRF 是怎么融合两路结果的" --no-llm
 
 # 4) 完整问答（需要 .env 里的 DEEPSEEK_API_KEY）
 python -m src.agent "为什么切块要留重叠"
+
+# 5) 跑测试（不需要模型与 key）
+pip install -r requirements-dev.txt
+pytest tests -q
 ```
 
 ## 四个设计取舍（面试重点）
@@ -150,6 +159,40 @@ python -m eval.gen_qa --n 45     # 写入 eval/qa_docs.jsonl
 3. **精排很贵。** CPU 上单查询 13.3s；混合检索 0.11s（首次 2.5s 是建 BM25 索引），纯向量 0.12s。生产上要么上 GPU，要么只对 Top-10 精排。
 4. **语料从 19 块扩到 1728 块，Hit@3 从 90% 掉到 50%——这不是退步。** 原来 10 条题、19 块语料，几乎必中；现在 36 条题问的是"stop 参数最多几个序列"这种必须精确定位的细节，指标掉下来才说明评估真的有了意义。
 
+## 持久化、缓存、向量库与测试（工程化升级）
+
+这一轮在原有检索/生成链路上补齐后端工程件，目标是让项目同时经得起后端岗与 AI 岗追问。
+
+### 持久化（SQLAlchemy 2.0 ORM）
+- 表：`documents`（源文档，source 唯一）、`chunks`（归属文档，标题/正文/序号/向量后端）、`qa_log`（问答记录，列名兼容旧裸 SQLite 表）、`feedback`（对某条问答的评分/评论）。
+- 引擎、会话工厂、Base 集中在 `src/db.py`；`init_db()` 幂等建表；DSN 走 `RAG_DATABASE_URL`，默认 `data/qa_log.db`。
+- 旧版裸 sqlite3 的 `qa_log` 表结构与新模型对齐，历史记录可直接续用，无需迁移脚本。
+
+### 缓存（可插拔后端 + 降级）
+- `src/cache.py` 定义 `CacheBackend` 接口：`MemoryCache`（进程内 LRU + TTL，线程安全）与 `RedisCache`（redis-py，值 JSON 序列化）。
+- `build_cache()` 按 `RAG_CACHE_BACKEND` 选后端；选了 Redis 但连不上 / 缺驱动时，不报错、退回内存缓存，并在 `/metrics` 标 `cache_degraded=true`。
+- `/metrics` 暴露 `cache_backend`、`cache_degraded`、`cache_entries`、`cache_ttl_s`。
+
+### 向量库适配器
+- `src/vectorstore.py` 定义 `VectorStore` 接口：`NumpyVectorStore`（旧行为，内存矩阵余弦）与 `FaissVectorStore`（FAISS `IndexFlatIP`，嵌入已归一化，内积即余弦）。
+- `eval/vector_store_compare.py` 在同一索引、同一评估集上跑 numpy 与 FAISS，输出 Hit@K / MRR / 平均延迟对比到 `eval/results/vector_store_compare.json`。
+- 实测（bge-small-zh / 1728 块 / 36 题 / k=3，纯向量模式）：
+
+  | 后端 | Hit@3 | MRR | 平均检索延迟 |
+  |---|---|---|---|
+  | numpy 自建矩阵 | 18/36 = 50.0% | 0.4213 | 10.85 ms |
+  | FAISS IndexFlatIP | 18/36 = 50.0% | 0.4213 | 10.65 ms |
+
+  两套后端召回与 MRR 逐位一致：换向量库不丢召回；1728 块的小语料下延迟基本持平，FAISS 的规模优势要到更大索引才体现。
+
+### 测试（pytest + TestClient）
+- `tests/` 用临时 SQLite，不加载真实模型、不调 LLM；覆盖：ORM 写入读回与关联、缓存命中/过期/LRU 淘汰/Redis 降级、`/ask` 入参 422、拒答分支、`/metrics`、`/logs`。
+- 跑法：`pip install -r requirements-dev.txt && pytest tests -q`。
+
+### 待核验（数字落简历前必须复现）
+- 镜像体积、CI 全绿、压测 QPS/延迟分位：需在固定环境复现并留原始结果后再写进简历；本仓库历史口径（如缓存提速、QPS）未经复现前不引用。
+- 精排（hybrid_rerank）78% / MRR 0.764 沿用历史 `eval/results/retrieval.json`，本轮未在当前环境重跑；复现命令见上文评估集小节。
+
 ## 已知局限
 
 - 精排 13s/查询，只在离线评估可行，没做 GPU 或缩小 pool 的加速
@@ -210,7 +253,7 @@ uvicorn api:app --port 8000
 - **令牌桶限流**：默认每 IP 5 rps / 突发 10，超了返回 **429 + `Retry-After` + `X-RateLimit-*`**（`src/ratelimit.py`）；
 - **问答缓存**：同题 1 小时内直接返回（`RAG_CACHE_TTL`，默认 3600s），**LRU 淘汰**（`RAG_CACHE_MAX` 默认 500 条）；
 - **拒答也缓存**：给定索引 + 阈值 + `temperature=0`，拒答是确定性的。早期版本跳过拒答缓存，实测复放场景命中率只有 **25%**，改成也缓存后升到 **50%**（重复的库外问题不再每次跑满检索 + 一次大模型调用）；
-- **每次问答落一行 SQLite**（`data/qa_log.db`：rid / 时间 / 问题 / 耗时 / 是否拒答 / 后端 / 命中数 / 是否命中缓存），单机零依赖，线上换 MySQL 只改 DSN。
+- **每次问答落一行库**（SQLAlchemy ORM：rid / 时间 / 问题 / 耗时 / 是否拒答 / 后端 / 命中数 / 是否命中缓存；默认 SQLite，换 PostgreSQL 只改 `RAG_DATABASE_URL`，模型与查询不动）。
 
 ### 压测（本机实测，单进程 uvicorn）
 

@@ -9,6 +9,7 @@ import numpy as np
 from .bm25 import BM25
 from .chunking import split_text
 from .embedder import build_embedder
+from .vectorstore import NumpyVectorStore
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -16,11 +17,12 @@ RRF_K = 60          # RRF 融合常数，取论文默认值
 
 
 class Index(object):
-    def __init__(self, chunks, vectors, embedder, bm25=None):
+    def __init__(self, chunks, vectors, embedder, bm25=None, store=None):
         self.chunks = chunks
         self.vectors = vectors
         self.embedder = embedder
         self._bm25 = bm25
+        self.store = store or NumpyVectorStore(vectors, chunks)
 
     @property
     def bm25(self):
@@ -92,7 +94,7 @@ class Index(object):
     def _vec_scores(self, query):
         enc = getattr(self.embedder, "encode_query", None) or self.embedder.encode
         q = enc([query])[0]
-        return self.vectors.dot(q)
+        return self.store.score_all(q)
 
     def _kw_scores(self, query):
         return np.asarray(self.bm25.scores(query), dtype=np.float32)

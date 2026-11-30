@@ -14,11 +14,10 @@
 import json
 import logging
 import os
-import anyio
-import threading
-from collections import OrderedDict
 import time
 import uuid
+
+import anyio
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -26,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from src import stats
 from src.agent import SYSTEM, RAGAgent
+from src.cache import build_cache
 from src.llm import _load_dotenv, chat_stream
 from src.ratelimit import TokenBucket
 
@@ -48,33 +48,10 @@ LIMITER = TokenBucket(rate=float(os.environ.get("RAG_RATE", "5")),
 RATE_ON = os.environ.get("RAG_RATE_ON", "1") != "0"
 
 # 问答缓存：同一问题重复问直接返回（面试演示时连问同一个问题能看出差别）。
-# 只缓存非拒答结果，TTL 默认 300s；命中率在 /metrics 里可查。
+# 默认进程内 LRU/TTL；配 RAG_CACHE_BACKEND=redis 可换外部缓存，连不上自动降级内存。
+# 命中率在 /metrics 里可查。
+_CACHE, _CACHE_DEGRADED = build_cache()
 CACHE_TTL = float(os.environ.get("RAG_CACHE_TTL", "3600"))
-CACHE_MAX = int(os.environ.get("RAG_CACHE_MAX", "500"))
-_cache = OrderedDict()
-_cache_lock = threading.Lock()
-
-
-def _cache_get(key):
-    now = time.time()
-    with _cache_lock:
-        item = _cache.get(key)
-        if item and item[0] > now:
-            _cache.move_to_end(key)          # LRU：命中即刷新位置
-            return item[1]
-        if item:
-            _cache.pop(key, None)
-    return None
-
-
-def _cache_put(key, value):
-    if CACHE_TTL <= 0:
-        return
-    with _cache_lock:
-        if len(_cache) >= CACHE_MAX:
-            while len(_cache) >= CACHE_MAX:
-                _cache.popitem(last=False)   # LRU：淘汰最久未使用
-        _cache[key] = (time.time() + CACHE_TTL, value)
 
 
 def _client_key(request):
@@ -165,7 +142,7 @@ async def ask(body: AskIn, request: Request):
     rid = getattr(request.state, "rid", "-")
     key = (body.question.strip(), body.top_k)
     t0 = time.time()
-    cached = _cache_get(key)
+    cached = _CACHE.get(key)
     if cached is not None:
         cost = (time.time() - t0) * 1000
         stats.record(rid, body.question, cached["answer"], cost,
@@ -199,7 +176,7 @@ async def ask(body: AskIn, request: Request):
                  a.index.embedder.name, len(out["hits"]), False)
     # 拒答也缓存：给定索引 + 阈值 + temperature=0，拒答是确定性的；
     # 不缓存会让重复的库外问题每次都跑满检索 + 一次大模型调用（实测命中率因此只有 25%）。
-    _cache_put(key, {k: v for k, v in out.items() if k not in ("cached", "rid")})
+    _CACHE.put(key, {k: v for k, v in out.items() if k not in ("cached", "rid")})
     return out
 
 
@@ -235,7 +212,9 @@ def metrics():
     """运行指标：QPS、延迟分位、拒答率、缓存命中率、高频问题。"""
     snap = stats.snapshot()
     snap["rate_limit"] = LIMITER.state("_global")
-    snap["cache_entries"] = len(_cache)
+    snap["cache_backend"] = _CACHE.name
+    snap["cache_degraded"] = _CACHE_DEGRADED
+    snap["cache_entries"] = len(_CACHE)
     snap["cache_ttl_s"] = CACHE_TTL
     return snap
 

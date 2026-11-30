@@ -73,7 +73,10 @@ class BgeEmbedder(BaseEmbedder):
 
         self.model_name = model
         self.model = SentenceTransformer(model)
-        self.dim = self.model.get_sentence_embedding_dimension()
+        if hasattr(self.model, "get_embedding_dimension"):
+            self.dim = self.model.get_embedding_dimension()
+        else:
+            self.dim = self.model.get_sentence_embedding_dimension()
         if query_instruction is None:
             # bge v1.5 起官方不再要求给 query 加指令前缀，加了反而拉低分数
             query_instruction = "" if "v1.5" in model else self.QUERY_INSTRUCTION
