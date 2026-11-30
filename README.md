@@ -1,3 +1,9 @@
+---
+title: rag-agent-qa
+sdk: docker
+app_port: 8000
+---
+
 ![docker](https://github.com/ZZZzzz32164/rag_agent/actions/workflows/docker.yml/badge.svg)
 
 # rag_agent：带引用与评估的 RAG Agent
