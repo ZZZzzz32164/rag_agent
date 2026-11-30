@@ -196,7 +196,8 @@ python -m eval.gen_qa --n 45     # 写入 eval/qa_docs.jsonl
 - 跑法：`pip install -r requirements-dev.txt && pytest tests -q`。
 
 ### 待核验（数字落简历前必须复现）
-- 镜像体积、CI 全绿、压测 QPS/延迟分位：需在固定环境复现并留原始结果后再写进简历；本仓库历史口径（如缓存提速、QPS）未经复现前不引用。
+- 镜像体积、压测 QPS/延迟分位：需在固定环境复现并留原始结果后再写进简历；本仓库历史口径（如缓存提速、QPS）未经复现前不引用。CI 云端构建与 `/health` 冒烟已通过 Actions 核验。
+- 常驻在线 Demo（公网 Space / 云主机）暂缓：当前未挂可访问地址，简历只引用本仓库链接。
 - 精排（hybrid_rerank）78% / MRR 0.764 沿用历史 `eval/results/retrieval.json`，本轮未在当前环境重跑；复现命令见上文评估集小节。
 
 ## 已知局限
