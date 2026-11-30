@@ -12,6 +12,7 @@ DSN 由环境变量 ``RAG_DATABASE_URL`` 决定，默认 SQLite（``data/qa_log.
 """
 import os
 from datetime import datetime, timezone
+from typing import List, Optional
 
 from sqlalchemy import (Boolean, DateTime, Float, ForeignKey, Integer, String,
                         Text, create_engine, event)
@@ -42,10 +43,10 @@ class Document(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source: Mapped[str] = mapped_column(String(512), unique=True, index=True)
-    title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    title: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
-    chunks: Mapped[list["Chunk"]] = relationship(back_populates="document")
+    chunks: Mapped[List["Chunk"]] = relationship(back_populates="document")
 
 
 class Chunk(Base):
@@ -56,7 +57,7 @@ class Chunk(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, default=0)
     heading: Mapped[str] = mapped_column(String(512), default="")
     text: Mapped[str] = mapped_column(Text)
-    embedder: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    embedder: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     document: Mapped[Document] = relationship(back_populates="chunks")
@@ -74,11 +75,11 @@ class QaLog(Base):
     answer_len: Mapped[int] = mapped_column(Integer, default=0)
     latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
     refused: Mapped[bool] = mapped_column(Boolean, default=False)
-    backend: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    backend: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     hits: Mapped[int] = mapped_column(Integer, default=0)
     cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    feedback: Mapped[list["Feedback"]] = relationship(back_populates="qa_log")
+    feedback: Mapped[List["Feedback"]] = relationship(back_populates="qa_log")
 
 
 class Feedback(Base):
@@ -87,7 +88,7 @@ class Feedback(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     qa_log_id: Mapped[int] = mapped_column(ForeignKey("qa_log.id"), index=True)
     score: Mapped[int] = mapped_column(Integer)  # 1=踩, 5=赞，预留区间
-    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    comment: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     qa_log: Mapped[QaLog] = relationship(back_populates="feedback")
