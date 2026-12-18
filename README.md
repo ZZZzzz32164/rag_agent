@@ -10,9 +10,9 @@ app_port: 8000
 
 一个可以讲清楚、也经得起追问的 RAG 项目：**切块 → 向量化 → 检索 → 强制引用 → 评估**，外加 token 预算和长期记忆。
 
-## 证据索引（Evidence Index）
+## 复现与指标索引（Reproduction Index）
 
-> 简历上每个数字都能在这里落地：一张图、一张表、三行命令。
+> 每个关键数字都可以在这里找到对应的命令和结果：一张图、一张表、三行命令。
 
 **架构**
 
@@ -30,7 +30,7 @@ app_port: 8000
 
 **指标（可复现，均来自仓库内脚本）**
 
-| 指标 | 数值 | 复现命令 / 证据文件 |
+| 指标 | 数值 | 复现命令 / 结果文件 |
 |---|---|---|
 | 语料规模 | 78 篇 / 约 38 万字 / 1728 块 | `python -m src.index build` 输出 · `data/index_docs/meta.json` |
 | 检索 Hit@3 | 纯向量 50% · 纯 BM25 42% · RRF 56% · 加精排 78%（MRR 0.764） | `python -m eval.run_eval --k 3` · `eval/results/retrieval.json` |
@@ -48,7 +48,7 @@ curl -s localhost:8000/health
 python bench.py --mode health --base http://127.0.0.1:8000 --c 20 --n 50
 ```
 
-**失败案例（面试常问）**
+**失败案例**
 
 - 容器内向量后端曾**静默降级成 LSA（256 维）而服务仍返 200** → 加启动断言，让「看起来正常」的故障变成启动失败。
 - 缓存最初只缓存非拒答样本，复放命中率仅 25% → 改成拒答也缓存（答案确定性），命中率升到 50%。
@@ -104,7 +104,7 @@ pip install -r requirements-dev.txt
 pytest tests -q
 ```
 
-## 四个设计取舍（面试重点）
+## 四个设计取舍
 
 **1. 为什么切块先按标题、再按句子**
 标题本身就是语义概括，按结构切能保证一块讲一件事；只有超长章节才退化成按句子切。块大小 **350 字、重叠 60 字**（重叠率 17%），防止答案被切在边界上。78 篇文档按这个参数切出 **1728 块**，下文所有指标都是在这套参数上测的（`src/chunking.py` 与 `python -m src.index build` 的默认值就是这套）。
@@ -195,9 +195,9 @@ python -m eval.gen_qa --n 45     # 写入 eval/qa_docs.jsonl
 - `tests/` 用临时 SQLite，不加载真实模型、不调 LLM；覆盖：ORM 写入读回与关联、缓存命中/过期/LRU 淘汰/Redis 降级、`/ask` 入参 422、拒答分支、`/metrics`、`/logs`。
 - 跑法：`pip install -r requirements-dev.txt && pytest tests -q`。
 
-### 待核验（数字落简历前必须复现）
-- 镜像体积、压测 QPS/延迟分位：需在固定环境复现并留原始结果后再写进简历；本仓库历史口径（如缓存提速、QPS）未经复现前不引用。CI 云端构建与 `/health` 冒烟已通过 Actions 核验。
-- 常驻在线 Demo（公网 Space / 云主机）暂缓：当前未挂可访问地址，简历只引用本仓库链接。
+### 待核验（对外引用前必须复现）
+- 镜像体积、压测 QPS/延迟分位：需在固定环境复现并留原始结果后再对外引用；本仓库历史口径（如缓存提速、QPS）未经复现前不引用。CI 云端构建与 `/health` 冒烟已通过 Actions 核验。
+- 常驻在线 Demo（公网 Space / 云主机）暂缓：当前未挂可访问地址，对外只引用本仓库链接。
 - 精排（hybrid_rerank）78% / MRR 0.764 沿用历史 `eval/results/retrieval.json`，本轮未在当前环境重跑；复现命令见上文评估集小节。
 
 ## 已知局限
@@ -371,4 +371,4 @@ docker build --build-arg HF_ENDPOINT=https://hf-mirror.com -t rag-agent .
 
 顺带在这次复现里修掉了一个真问题：**检索分刚过阈值、但模型自己答「资料中没有相关内容」时，`refused` 会误报 `false`**。
 现在 `/ask` 会把这种情况也算作拒答（`api.py` 里 `refused = r["refused"] or "资料中没有相关内容" in answer`），
-证据在同一份 proof 的第 10 节：同一道题修复前 `refused=false`、修复后 `refused=true`。
+记录在同一份 proof 的第 10 节：同一道题修复前 `refused=false`、修复后 `refused=true`。

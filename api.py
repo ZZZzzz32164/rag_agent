@@ -47,7 +47,7 @@ LIMITER = TokenBucket(rate=float(os.environ.get("RAG_RATE", "5")),
                       burst=float(os.environ.get("RAG_BURST", "10")))
 RATE_ON = os.environ.get("RAG_RATE_ON", "1") != "0"
 
-# 问答缓存：同一问题重复问直接返回（面试演示时连问同一个问题能看出差别）。
+# 问答缓存：同一问题重复问直接返回（便于观察缓存命中后的响应差异）。
 # 默认进程内 LRU/TTL；配 RAG_CACHE_BACKEND=redis 可换外部缓存，连不上自动降级内存。
 # 命中率在 /metrics 里可查。
 _CACHE, _CACHE_DEGRADED = build_cache()
@@ -186,7 +186,7 @@ async def retrieve(body: AskIn):
 
     用途有两个：
       1) 压测检索链路（不消耗大模型额度），线上排查慢查询时先看这里；
-      2) 面试演示「在线向量 / 离线精排」的取舍 —— 精排到底花多少毫秒一目了然。
+      2) 观察「在线向量 / 离线精排」的取舍 —— 精排耗时一目了然。
     """
     a = agent()
     a.top_k = body.top_k

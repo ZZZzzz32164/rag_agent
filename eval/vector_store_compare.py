@@ -4,7 +4,7 @@
 用途：
     换向量库不是为了换而换，要能回答「召回有没有掉、快了还是慢了」。
     本脚本在同一索引、同一评估题上分别跑 numpy 与 FAISS，输出对比 JSON，
-    作为 README 与简历里「向量库选型对比」的证据。
+    作为 README 中「向量库选型对比」的实测依据。
 
 用法：
     python -m eval.vector_store_compare --index data/index_docs --qa eval/qa_docs.jsonl --k 3
