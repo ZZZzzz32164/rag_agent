@@ -8,7 +8,7 @@ app_port: 8000
 
 # rag_agent：带引用与评估的 RAG Agent
 
-一个可以讲清楚、也经得起追问的 RAG 项目：**切块 → 向量化 → 检索 → 强制引用 → 评估**，外加 token 预算和长期记忆。
+一个带引用校验与离线评估的 RAG 问答服务：**切块 → 向量化 → 检索 → 强制引用 → 评估**，外加 token 预算和长期记忆。
 
 ## 复现与指标索引（Reproduction Index）
 
@@ -167,7 +167,7 @@ python -m eval.gen_qa --n 45     # 写入 eval/qa_docs.jsonl
 
 ## 持久化、缓存、向量库与测试（工程化升级）
 
-这一轮在原有检索/生成链路上补齐后端工程件，目标是让项目同时经得起后端岗与 AI 岗追问。
+这一轮在原有检索/生成链路上补齐后端工程能力：持久化、缓存、限流、重试与压测。
 
 ### 持久化（SQLAlchemy 2.0 ORM）
 - 表：`documents`（源文档，source 唯一）、`chunks`（归属文档，标题/正文/序号/向量后端）、`qa_log`（问答记录，列名兼容旧裸 SQLite 表）、`feedback`（对某条问答的评分/评论）。
@@ -195,9 +195,9 @@ python -m eval.gen_qa --n 45     # 写入 eval/qa_docs.jsonl
 - `tests/` 用临时 SQLite，不加载真实模型、不调 LLM；覆盖：ORM 写入读回与关联、缓存命中/过期/LRU 淘汰/Redis 降级、`/ask` 入参 422、拒答分支、`/metrics`、`/logs`。
 - 跑法：`pip install -r requirements-dev.txt && pytest tests -q`。
 
-### 待核验（对外引用前必须复现）
-- 镜像体积、压测 QPS/延迟分位：需在固定环境复现并留原始结果后再对外引用；本仓库历史口径（如缓存提速、QPS）未经复现前不引用。CI 云端构建与 `/health` 冒烟已通过 Actions 核验。
-- 常驻在线 Demo（公网 Space / 云主机）暂缓：当前未挂可访问地址，对外只引用本仓库链接。
+### 未复测项与限制
+- 镜像体积、压测 QPS/延迟分位未在当前环境复测，历史数据仅供参考；CI 云端构建与 `/health` 冒烟已通过 Actions 验证。
+- 常驻在线 Demo（公网 Space / 云主机）暂未部署。
 - 精排（hybrid_rerank）78% / MRR 0.764 沿用历史 `eval/results/retrieval.json`，本轮未在当前环境重跑；复现命令见上文评估集小节。
 
 ## 已知局限
